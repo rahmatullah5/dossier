@@ -9,6 +9,7 @@ import { AiError } from "@/lib/ai/errors";
 import { providerOption } from "@/lib/ai/provider-options";
 import { logServerError, logServerWarning } from "@/lib/log";
 import { prisma } from "@/lib/prisma";
+import { keepAlive, serverless } from "@/lib/serverless";
 import { withoutNul } from "@/lib/without-nul";
 
 // Long AI tasks run as background jobs (E6-7): the request that starts one
@@ -60,6 +61,8 @@ const JOB_MESSAGES = {
 
 /** Jobs at once: local models do best with one request at a time (PRD §11). */
 const LOCAL_CONCURRENCY = 1;
+/** Longer than a Vercel function may run (vercel.json maxDuration), with room to spare. */
+const STALE_SERVERLESS_JOB_MS = 15 * 60_000;
 const HOSTED_CONCURRENCY = 3;
 
 type Listener = (job: JobView) => void;
@@ -228,11 +231,13 @@ async function pump(): Promise<void> {
       if (!free) counted++;
       const controller = new AbortController();
       state.running.set(id, controller);
-      void execute(id, controller).finally(() => {
-        state.running.delete(id);
-        beside.delete(id);
-        void pump();
-      });
+      keepAlive(
+        execute(id, controller).finally(() => {
+          state.running.delete(id);
+          beside.delete(id);
+          void pump();
+        }),
+      );
     }
   } finally {
     state.pumping = false;
@@ -287,8 +292,12 @@ async function execute(id: string, controller: AbortController): Promise<void> {
  * can't finish, so they're marked failed and the page offers Retry.
  */
 export async function recoverInterruptedJobs(): Promise<number> {
+  // On Vercel many instances come and go, and a new one mustn't fail jobs
+  // another is still running: only those untouched for longer than a function
+  // may live are given up on.
+  const stale = serverless ? { updatedAt: { lt: new Date(Date.now() - STALE_SERVERLESS_JOB_MS) } } : {};
   const { count } = await prisma.job.updateMany({
-    where: { status: { in: [JobStatus.QUEUED, JobStatus.RUNNING] } },
+    where: { status: { in: [JobStatus.QUEUED, JobStatus.RUNNING] }, ...stale },
     data: { status: JobStatus.FAILED, error: JOB_MESSAGES.interrupted, finishedAt: new Date() },
   });
   return count;

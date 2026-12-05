@@ -16,6 +16,8 @@ import { loadInstalledPortals } from "@/lib/portals/installed";
 import { loadProfileName } from "@/lib/profile-data";
 import { loadSidebarProfiles } from "@/lib/profiles";
 import { prisma } from "@/lib/prisma";
+import { tickSoon } from "@/lib/scheduled-tick";
+import { serverless } from "@/lib/serverless";
 import { loadSettings } from "@/lib/settings-data";
 import { opensSetupGuide, setupInProgress } from "@/lib/setup-guide";
 import {
@@ -56,6 +58,8 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
   // And its address, for the links in notifications (E26-1).
   const origin = await requestOrigin();
   after(() => rememberOrigin(origin));
+  // On Vercel, the scheduled work no timer does there, at most every few minutes.
+  if (serverless) after(tickSoon);
 
   const [name, settings, jar] = await Promise.all([loadProfileName(), loadSettings(), cookies()]);
   // A fresh install starts with the setup guide, once (E21).

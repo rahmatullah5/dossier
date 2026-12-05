@@ -6,7 +6,12 @@ const nextConfig: NextConfig = {
   output: "standalone",
   // playwright-core reads some of its own files by computed paths, which the
   // tracing can't follow (browsers.json for one), so all of it goes along.
-  outputFileTracingIncludes: { "/**": ["./node_modules/playwright-core/**/*"] },
+  // On Vercel, @sparticuz/chromium's compressed browser goes along too, and
+  // stays a plain package so it finds its files at run time.
+  outputFileTracingIncludes: {
+    "/**": ["./node_modules/playwright-core/**/*", ...(process.env.VERCEL ? ["./node_modules/@sparticuz/chromium/bin/**/*"] : [])],
+  },
+  serverExternalPackages: ["@sparticuz/chromium"],
   logging: {
     // In development, Next.js logs every Server Action call with its
     // arguments, which would print the sign-in password (AUTH-1), API keys

@@ -1,0 +1,6 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["sin1"],
+  "buildCommand": "yarn generate && DATABASE_URL=\"${DATABASE_URL_UNPOOLED:-$DATABASE_URL}\" yarn prisma migrate deploy && yarn tsx prisma/seed.ts && yarn build",
+  "crons": [{ "path": "/api/cron/tick", "schedule": "30 0 * * *" }]
+}

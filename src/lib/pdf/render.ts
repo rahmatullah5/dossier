@@ -1,8 +1,9 @@
 import "server-only";
 
-import { chromium, type Browser } from "playwright-core";
+import { chromium, type Browser, type LaunchOptions } from "playwright-core";
 
 import { env } from "@/lib/env";
+import { serverless } from "@/lib/serverless";
 
 import { printWithDesktopApp } from "./desktop-print";
 import { PRINT_TOKEN_HEADER, signPrintToken } from "./print-token";
@@ -36,16 +37,29 @@ const pool: Pool = (globalForPdf.pdfPool ??= { browser: null, active: 0, queue: 
 
 /** Where the app itself is listening, for Chromium to open print pages. */
 function appOrigin(): string {
+  // On Vercel nothing listens on localhost: Chromium opens the production
+  // address (deployment URLs sit behind Vercel's own sign-in).
+  if (serverless) {
+    const host = process.env.DOSSIER_APP_ORIGIN ?? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`;
+    return new URL(host).origin;
+  }
   return `http://localhost:${process.env.PORT ?? 3000}`;
+}
+
+/** Vercel's functions have no Chromium of their own: @sparticuz/chromium brings one. */
+async function launchOptions(): Promise<LaunchOptions> {
+  if (!serverless) {
+    // Docker gives /dev/shm only 64 MB.
+    return { args: ["--disable-dev-shm-usage"] };
+  }
+  const { default: serverlessChromium } = await import("@sparticuz/chromium");
+  return { args: serverlessChromium.args, executablePath: await serverlessChromium.executablePath(), headless: true };
 }
 
 function browser(): Promise<Browser> {
   if (!pool.browser) {
-    const launching = chromium
-      .launch({
-        // Docker gives /dev/shm only 64 MB.
-        args: ["--disable-dev-shm-usage"],
-      })
+    const launching = launchOptions()
+      .then((options) => chromium.launch(options))
       .then((launched) => {
         // A crashed or closed browser is replaced on the next render.
         launched.on("disconnected", () => {

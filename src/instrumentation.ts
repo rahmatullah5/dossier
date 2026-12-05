@@ -5,12 +5,16 @@ export async function register() {
     const { checkEnvOnStartup } = await import("@/lib/env");
     checkEnvOnStartup();
 
+    // On Vercel every cold start runs this, so restart-only steps and the
+    // in-process timers are skipped there: /api/cron/tick does the timers' work.
+    const { serverless } = await import("@/lib/serverless");
+
     const { logServerError } = await import("@/lib/log");
 
     // A restart lifts a block on sign-ins from new browsers (#334).
     const { liftBlockOnEveryone } = await import("@/lib/auth/login-throttle");
     const { prisma } = await import("@/lib/prisma");
-    await liftBlockOnEveryone(prisma).catch((error: unknown) => logServerError("startup", error));
+    if (!serverless) await liftBlockOnEveryone(prisma).catch((error: unknown) => logServerError("startup", error));
 
     // AI jobs left running by the previous process can't finish (E6-7).
     const { recoverInterruptedJobs } = await import("@/lib/jobs/runner");
@@ -20,32 +24,34 @@ export async function register() {
     const { freezeSentApplications } = await import("@/lib/frozen-copy");
     await freezeSentApplications().catch((error: unknown) => logServerError("startup", error));
 
-    // Finished jobs, with what they were given and wrote, are deleted after a while.
-    const { startJobSweep } = await import("@/lib/jobs/retention");
-    startJobSweep();
+    if (!serverless) {
+      // Finished jobs, with what they were given and wrote, are deleted after a while.
+      const { startJobSweep } = await import("@/lib/jobs/retention");
+      startJobSweep();
 
-    // Nightly backups at 03:00, while they're switched on (E10-7).
-    const { startBackupSchedule } = await import("@/lib/backup-schedule");
-    startBackupSchedule();
+      // Nightly backups at 03:00, while they're switched on (E10-7).
+      const { startBackupSchedule } = await import("@/lib/backup-schedule");
+      startBackupSchedule();
 
-    // The inbox check, while a Google account is connected (E15-3).
-    const { startInboxSchedule } = await import("@/lib/google/sync");
-    startInboxSchedule();
+      // The inbox check, while a Google account is connected (E15-3).
+      const { startInboxSchedule } = await import("@/lib/google/sync");
+      startInboxSchedule();
 
-    // The job agent's daily run, while it's on (E16-4).
-    const { startAgentSchedule } = await import("@/lib/agent/schedule");
-    startAgentSchedule();
+      // The job agent's daily run, while it's on (E16-4).
+      const { startAgentSchedule } = await import("@/lib/agent/schedule");
+      startAgentSchedule();
 
-    // Notifications' deliveries that are due, every minute (E26-1).
-    const { startNotificationSchedule } = await import("@/lib/notifications/notify");
-    startNotificationSchedule();
-    // And the daily check at 18:00 in the user's zone: interview tomorrow, follow-ups due, a new version (E26-7).
-    const { startDailyNotificationCheck } = await import("@/lib/notifications/daily");
-    startDailyNotificationCheck();
+      // Notifications' deliveries that are due, every minute (E26-1).
+      const { startNotificationSchedule } = await import("@/lib/notifications/notify");
+      startNotificationSchedule();
+      // And the daily check at 18:00 in the user's zone: interview tomorrow, follow-ups due, a new version (E26-7).
+      const { startDailyNotificationCheck } = await import("@/lib/notifications/daily");
+      startDailyNotificationCheck();
 
-    // Startups' daily refresh, once it was refreshed by hand and while the screen is in use (#222).
-    const { startStartupsSchedule } = await import("@/lib/startups/schedule");
-    startStartupsSchedule();
+      // Startups' daily refresh, once it was refreshed by hand and while the screen is in use (#222).
+      const { startStartupsSchedule } = await import("@/lib/startups/schedule");
+      startStartupsSchedule();
+    }
 
     // DOSSIER_JOBS_SOURCE=arbeitsagentur: the log says what that choice means (#223).
     // And, once, the job search settings from before E22-3 move into the portals' shape.
@@ -69,7 +75,7 @@ export async function register() {
       if (agentFinds > 0) console.log(`Job agent: moved ${agentFinds} postings it found into Positions.`);
       // Then, every hour, untouched postings move to the Archive (E22-7).
       const { startArchiveSchedule } = await import("@/lib/archive");
-      startArchiveSchedule();
+      if (!serverless) startArchiveSchedule();
       if (moved > 0) console.log(`Job search: moved ${moved} past searches' postings into Positions.`);
       const notice = arbeitsagenturStartupNotice(await loadJobSearchConfig());
       if (notice) console.log(notice);
